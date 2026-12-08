@@ -30,6 +30,7 @@
     "dev": "tsx src/server/cli.ts --dev",
     "build": "tsc -p tsconfig.build.json && vite build",
     "build:pages": "tsc -p tsconfig.build.json && vite build --mode pages",
+    "deploy:pages": "npm run build:pages && npx --yes wrangler pages deploy dist/web --project-name numerai-studio --branch main",
     "start": "node bin/numerai.js",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

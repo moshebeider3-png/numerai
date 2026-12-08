@@ -25,16 +25,16 @@ Use `NUMERAI_PORT` to set a default port. `--port` overrides it. `--help` lists 
 
 ## Free hosted version for mobile browsers
 
-NumerAI can also be published as a static site on Cloudflare Pages. The hosted build runs the same network engine and supported command interpreter inside each visitor's browser; it does not send messages or model calculations to a hosted API. Saved models use that browser's IndexedDB and stay on that device. Export a model as JSON to move it to another device. The regular local Node server and its disk-based model storage remain available.
+NumerAI is deployed as a static site on [Cloudflare Pages](https://numerai-studio.pages.dev). The hosted build runs the same network engine and supported command interpreter inside each visitor's browser; it does not send messages or model calculations to a hosted API. Saved models use that browser's IndexedDB and stay on that device. Export a model as JSON to move it to another device. The regular local Node server and its disk-based model storage remain available.
 
-After pushing this repository to GitHub:
+The hosted version is currently deployed by direct upload. To publish updates, install the dependencies, authenticate Wrangler once, then run:
 
-1. In Cloudflare, create a Pages project and connect the NumerAI GitHub repository.
-2. Set the framework preset to **None**, the root directory to `/`, the build command to `npm run build:pages`, and the build output directory to `dist/web`.
-3. Set the build environment's Node.js version to **22.12 or later** if it is not already selected. No API keys or other environment variables are needed.
-4. Deploy. Cloudflare provides a public `*.pages.dev` URL that works on mobile browsers.
+```bash
+npx wrangler login
+npm run deploy:pages
+```
 
-The `pages` build mode selects browser-local execution and storage. `npm run dev` and `npm run build` continue to use the local Node server. CI builds both versions.
+The deployment updates the `main` production branch at `numerai-studio.pages.dev`. GitHub pushes do not deploy automatically yet. Automatic deployment requires a separate Git-connected Pages project and granting Cloudflare access to the GitHub repository. The `pages` build mode selects browser-local execution and storage; `npm run dev` and `npm run build` continue to use the local Node server. CI builds and tests both versions.
 
 ## Production CLI and npm packaging
 
