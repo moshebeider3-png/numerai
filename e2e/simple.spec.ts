@@ -20,14 +20,17 @@ test('simple entry enforces weights and bias, Enter creates a layer, and local s
   await expect(page.getByRole('status')).toContainText('Restored your unfinished model');
   await page.getByRole('textbox', { name: 'Weight and bias digits' }).click();
   await expect(page.getByRole('button', { name: 'Save model locally' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: /Finish weights/ })).toBeDisabled();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('alert')).toContainText('exactly 4 weights');
+  await page.keyboard.type('375125');
   await page.getByRole('button', { name: /Finish weights/ }).click();
   await page.keyboard.press('Enter');
   await expect(page.getByRole('alert')).toContainText('bias');
-  await expect(page.getByText('LAYER 1', { exact: true })).toBeVisible();
-  await page.keyboard.type('100');
+  await page.keyboard.type('100600300200100200100200300400300200300400500400');
   await page.keyboard.press('Enter');
   await expect(page.getByText('LAYER 2', { exact: true })).toBeVisible();
-  await page.keyboard.type('600');
+  await page.keyboard.type('600300200100');
   await page.keyboard.press('Enter');
   await expect(page.getByRole('alert')).toContainText('bias');
   await expect(page.getByText('LAYER 2', { exact: true })).toBeVisible();
@@ -52,10 +55,13 @@ test('simple entry enforces weights and bias, Enter creates a layer, and local s
   await expect(calculation.getByRole('heading', { name: 'Calculation by layer' })).toBeVisible();
   await expect(page.locator('.trace-table')).toHaveCount(2);
   const state = await (await page.request.get('/api/state')).json();
-  expect(state.model.inputSize).toBe(2);
-  expect(state.model.layers[0]).toEqual({ weights: [[.5, .25]], biases: [.1], activation: 'relu' });
-  expect(state.model.layers[1]).toEqual({ weights: [[.6]], biases: [.2], activation: 'linear' });
-  expect(state.execution.inputs).toEqual(ids);
+  expect(state.model.inputSize).toBe(4);
+  expect(state.model.layers[0]).toEqual({
+    weights: [[.5, .25, .375, .125], [.6, .3, .2, .1], [.1, .2, .3, .4], [.2, .3, .4, .5]],
+    biases: [.1, .2, .3, .4], activation: 'relu',
+  });
+  expect(state.model.layers[1]).toEqual({ weights: [[.6, .3, .2, .1]], biases: [.2], activation: 'linear' });
+  expect(state.execution.inputs).toHaveLength(4);
   expect(state.execution.layers).toHaveLength(2);
   await page.screenshot({ path: 'test-results/simple-calculation-trace.png', fullPage: true });
   await page.reload();
@@ -126,6 +132,10 @@ test('simple builder cannot accept non-digits or finish a partially entered numb
   await expect(page.getByRole('alert')).toContainText('digits 0–9');
   await expect(page.getByRole('textbox', { name: 'Weight and bias digits' })).toHaveValue('12');
   await expect(page.getByRole('button', { name: 'Save model locally' })).toBeDisabled();
+  await page.getByRole('textbox', { name: 'Weight and bias digits' }).fill('');
+  await page.keyboard.type('123456789012');
+  await page.keyboard.type('3');
+  await expect(page.getByRole('alert')).toContainText('exactly 4 input weights');
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.screenshot({ path: 'test-results/simple-studio-mobile.png', fullPage: true });

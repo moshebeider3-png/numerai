@@ -4,6 +4,9 @@ import { preflightArchitecture, type BudgetOptions } from './resources.js';
 import { assertModel } from './validation.js';
 
 export const ENTRY_SIZES = [2, 4, 8, 16, 32, 64] as const;
+/** Dimensions used by the simple digit builder; the general engine stays dynamic. */
+export const SIMPLE_INPUT_SIZE = 4;
+export const SIMPLE_MAX_HIDDEN_NEURONS = 4;
 export function digitsForEntrySize(size: number): number {
   if (!ENTRY_SIZES.includes(size as never)) throw new Error('Choose a supported entry size: 2, 4, 8, 16, 32, or 64.');
   return Math.log2(size);
