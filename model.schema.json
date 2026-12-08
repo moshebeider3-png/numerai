@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "NumerAI version 1 model",
+  "description": "Dynamically sized dense feedforward model. Runtime resource budgets are configured separately; weight dimensions must match the preceding layer.",
+  "type": "object",
+  "required": ["version", "name", "inputSize", "layers"],
+  "properties": {
+    "version": { "const": 1 },
+    "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+    "inputSize": { "type": "integer", "minimum": 1 },
+    "layers": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object", "required": ["weights", "biases", "activation"],
+        "properties": {
+          "weights": { "type": "array", "minItems": 1, "items": { "type": "array", "minItems": 1, "items": { "type": "number" } } },
+          "biases": { "type": "array", "minItems": 1, "items": { "type": "number" } },
+          "activation": { "enum": ["relu", "sigmoid", "tanh", "linear"] }
+        }
+      }
+    }
+  }
+}

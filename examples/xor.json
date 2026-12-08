@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "name": "Hand-specified approximate XOR",
+  "inputSize": 2,
+  "layers": [
+    { "weights": [[20, 20], [-20, -20]], "biases": [-10, 30], "activation": "sigmoid" },
+    { "weights": [[20, 20]], "biases": [-30], "activation": "sigmoid" }
+  ]
+}

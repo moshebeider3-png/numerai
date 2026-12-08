@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "name": "Linear calculation: 2x + 3y + 1",
+  "inputSize": 2,
+  "layers": [{ "weights": [[2, 3]], "biases": [1], "activation": "linear" }]
+}
