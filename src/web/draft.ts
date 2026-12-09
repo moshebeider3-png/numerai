@@ -1,4 +1,4 @@
-import { ACTIVATIONS, ENTRY_SIZES, SIMPLE_INPUT_SIZE, SIMPLE_MAX_HIDDEN_NEURONS, digitsForEntrySize, layerEntryProgress, preflightArchitecture, requireCompleteLayer, type Activation, type DigitLayer, type ResourceBudget } from '../engine/index.js';
+import { ACTIVATIONS, ENTRY_SIZES, SIMPLE_INPUT_SIZE, digitsForEntrySize, layerEntryProgress, preflightArchitecture, requireCompleteLayer, type Activation, type DigitLayer, type ResourceBudget } from '../engine/index.js';
 
 export const DRAFT_KEY = 'numerai-unfinished-model-v1';
 export interface BuilderDraft {
@@ -23,7 +23,6 @@ export function validateBuilderDraft(value: unknown, budget: ResourceBudget): Bu
   for (const layer of draft.layers) {
     if (!layer || typeof layer.digits !== 'string' || !ACTIVATIONS.includes(layer.activation)) throw new Error('Invalid draft layer.');
     const neurons = requireCompleteLayer(layer.digits, width, sizes[sizes.length - 1]);
-    if (neurons > SIMPLE_MAX_HIDDEN_NEURONS) throw new Error(`A layer followed by another layer can have at most ${SIMPLE_MAX_HIDDEN_NEURONS} neurons.`);
     sizes.push(neurons);
   }
   const previous = sizes[sizes.length - 1];

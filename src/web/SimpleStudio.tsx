@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import { ACTIVATIONS, ENTRY_SIZES, SIMPLE_INPUT_SIZE, SIMPLE_MAX_HIDDEN_NEURONS, digitsForEntrySize, layerEntryProgress, modelFromDigitLayers, parseModel, preflightArchitecture, requireCompleteLayer, type Activation, type DigitLayer, type ExecutionTrace, type NetworkModel } from '../engine/index.js';
+import { ACTIVATIONS, ENTRY_SIZES, SIMPLE_INPUT_SIZE, digitsForEntrySize, layerEntryProgress, modelFromDigitLayers, parseModel, preflightArchitecture, requireCompleteLayer, type Activation, type DigitLayer, type ExecutionTrace, type NetworkModel } from '../engine/index.js';
 import { api, ApiError, isHostedBrowserMode, type StudioState } from './api.js';
 import type { SavedModel, SavedModelSummary } from '../server/storage.js';
 import { StudioApp } from './App.js';
@@ -53,7 +53,7 @@ function SimpleStudio() {
   const collectingFirstWeights = inputSize === null;
   const firstWeightCount = Math.floor(digits.length / width);
   const progress = collectingFirstWeights
-    ? { numbers: firstWeightCount, completedNeurons: 0, position: firstWeightCount, partialDigits: digits.length % width, nextNeuron: 1, nextField: firstWeightCount < SIMPLE_INPUT_SIZE ? `Weight ${firstWeightCount + 1} of ${SIMPLE_INPUT_SIZE}` : 'Finish weights to enter bias', complete: false }
+    ? { numbers: firstWeightCount, completedNeurons: 0, position: firstWeightCount, partialDigits: digits.length % width, nextNeuron: 1, nextField: firstWeightCount < SIMPLE_INPUT_SIZE ? `Weight ${firstWeightCount + 1} of ${SIMPLE_INPUT_SIZE}` : 'Bias', complete: false }
     : layerEntryProgress(digits, width, previous);
   const canSave = progress.complete || (!digits && layers.length > 0);
 
@@ -83,7 +83,8 @@ function SimpleStudio() {
       if (!text) return;
       if (text.length * 2 > state.budget.memoryBytes / 4) throw new Error('Draft is larger than the current memory budget.');
       const draft = validateBuilderDraft(JSON.parse(text), state.budget);
-      setName(draft.name); setInputSize(draft.inputSize); setSessionSize(draft.size); setSize(draft.size); setLayers(draft.layers); setDigits(draft.digits); setActivation(draft.activation); setStarted(true); setNotice('Restored your unfinished model from this browser.');
+      const restoredInputSize = draft.inputSize ?? (draft.digits.length >= SIMPLE_INPUT_SIZE * digitsForEntrySize(draft.size) ? SIMPLE_INPUT_SIZE : null);
+      setName(draft.name); setInputSize(restoredInputSize); setSessionSize(draft.size); setSize(draft.size); setLayers(draft.layers); setDigits(draft.digits); setActivation(draft.activation); setStarted(true); setNotice('Restored your unfinished model from this browser.');
     } catch { setNotice('An unfinished draft could not be restored with the current settings. Your saved model files are unaffected.'); }
   }, [state]);
   useEffect(() => {
@@ -139,39 +140,32 @@ function SimpleStudio() {
   function updateDigits(next: string) {
     if (!state) return;
     try {
-      if (collectingFirstWeights) {
-        if (!/^\d*$/.test(next)) throw new Error('Type digits 0–9 only. The 0. prefix is provided.');
+      if (!/^\d*$/.test(next)) throw new Error('Type digits 0–9 only. The 0. prefix is provided.');
+      const firstWeightsComplete = collectingFirstWeights && next.length >= SIMPLE_INPUT_SIZE * width;
+      const inputCount = collectingFirstWeights ? SIMPLE_INPUT_SIZE : previous;
+      const sizes = collectingFirstWeights ? [SIMPLE_INPUT_SIZE] : existingSizes;
+      if (collectingFirstWeights && !firstWeightsComplete) {
         const potentialInputs = Math.max(1, Math.ceil(next.length / width));
-        if (potentialInputs > SIMPLE_INPUT_SIZE) throw new Error(`The simple builder uses exactly ${SIMPLE_INPUT_SIZE} input weights before the first bias.`);
         preflightArchitecture([potentialInputs, 1], state.budget);
       } else {
-        const nextProgress = layerEntryProgress(next, width, previous);
-        const neurons = Math.max(1, Math.ceil((nextProgress.numbers + (nextProgress.partialDigits ? 1 : 0)) / (previous + 1)));
-        preflightArchitecture([...existingSizes, neurons], state.budget);
+        const nextProgress = layerEntryProgress(next, width, inputCount);
+        const neurons = Math.max(1, Math.ceil((nextProgress.numbers + (nextProgress.partialDigits ? 1 : 0)) / (inputCount + 1)));
+        preflightArchitecture([...sizes, neurons], state.budget);
       }
       if (next.length * 2 > state.budget.memoryBytes / 4) throw new Error('Digit entry exceeds the configured memory budget.');
+      if (firstWeightsComplete) setInputSize(SIMPLE_INPUT_SIZE);
       setDigits(next); setError('');
     } catch (error) { setError(error instanceof Error ? error.message : 'Invalid digits.'); }
-  }
-  function finishFirstNeuronWeights() {
-    if (!state || busy || !collectingFirstWeights) return;
-    try {
-      if (digits.length % width) throw new Error(`Complete the current number: ${width} digits are required.`);
-      if (firstWeightCount !== SIMPLE_INPUT_SIZE) throw new Error(`Enter exactly ${SIMPLE_INPUT_SIZE} weights before continuing.`);
-      preflightArchitecture([SIMPLE_INPUT_SIZE, 1], state.budget);
-      setInputSize(SIMPLE_INPUT_SIZE); setError(''); digitInputRef.current?.focus();
-    } catch (error) { setError(error instanceof Error ? error.message : 'Finish the first neuron weights before continuing.'); }
   }
   function nextLayer() {
     if (!state || busy) return;
     if (inputSize === null) {
       if (digits.length % width) { setError(`Complete the current number: ${width} digits are required.`); return; }
       if (firstWeightCount !== SIMPLE_INPUT_SIZE) { setError(`Enter exactly ${SIMPLE_INPUT_SIZE} weights before continuing.`); return; }
-      setError('Click Finish weights, then enter the first neuron’s bias.'); return;
+      setError('Complete the first neuron’s four weights to move automatically to its bias.'); return;
     }
     try {
       const neurons = requireCompleteLayer(digits, width, previous);
-      if (neurons > SIMPLE_MAX_HIDDEN_NEURONS) throw new Error(`A layer followed by another layer can have at most ${SIMPLE_MAX_HIDDEN_NEURONS} neurons. Save a wider layer as the final output layer.`);
       preflightArchitecture([...existingSizes, neurons, 1], state.budget);
       setLayers(current => [...current, { digits, activation }]); setDigits(''); setActivation('relu'); setError('');
     } catch (error) { setError(error instanceof Error ? error.message : 'Complete every neuron before continuing.'); }
@@ -217,14 +211,13 @@ function SimpleStudio() {
       {error && <div className="error-box" role="alert">{error}</div>}{notice && <div className="simple-notice" role="status">{notice}</div>}
       {!state ? <div className="simple-card">{isHostedBrowserMode ? 'Starting NumerAI in this browser…' : 'Connecting to the local server…'}{error && <button className="primary-button simple-start" onClick={() => window.location.reload()}>Reconnect</button>}</div> : <>
         {tab === 'create' && <section className="simple-card" aria-label="Number builder">
-          {!started ? <><h2>Set up once</h2><div className="simple-setup"><label>Model name<input aria-label="Model name" value={name} maxLength={100} onChange={event => setName(event.target.value)} /></label><SizeSelect value={size} onChange={setSize} disabled={busy} /></div><p className="simple-help">Choose the number size before typing. {size} means {digitsForEntrySize(size)} {digitsForEntrySize(size) === 1 ? 'digit' : 'digits'} per number. The simple builder starts with {SIMPLE_INPUT_SIZE} inputs, so the first neuron needs {SIMPLE_INPUT_SIZE} weights, then its bias. Later neurons get one weight per input from the previous layer, then their bias. Layers followed by another layer can have up to {SIMPLE_MAX_HIDDEN_NEURONS} neurons; a final output layer can be wider. Longer messages run in {SIMPLE_INPUT_SIZE}-token windows. We add <span className="mono">0.</span> for you.</p><button className="primary-button simple-start" disabled={busy || !validSetup} onClick={start}>Start typing →</button></> : <>
+          {!started ? <><h2>Set up once</h2><div className="simple-setup"><label>Model name<input aria-label="Model name" value={name} maxLength={100} onChange={event => setName(event.target.value)} /></label><SizeSelect value={size} onChange={setSize} disabled={busy} /></div><p className="simple-help">Choose the number size before typing. {size} means {digitsForEntrySize(size)} {digitsForEntrySize(size) === 1 ? 'digit' : 'digits'} per number. The simple builder starts with {SIMPLE_INPUT_SIZE} inputs, so the first neuron needs {SIMPLE_INPUT_SIZE} weights, then its bias. Later neurons get one weight per input from the previous layer, then their bias. Layer sizes grow as you enter neurons and are limited by the configured resource budget, not a fixed neuron count. Longer messages run in {SIMPLE_INPUT_SIZE}-token windows. We add <span className="mono">0.</span> for you.</p><button className="primary-button simple-start" disabled={busy || !validSetup} onClick={start}>Start typing →</button></> : <>
             <div className="simple-layer-heading"><div><span className="eyebrow">LAYER {layers.length + 1}</span><h2>Neuron {progress.nextNeuron}</h2></div><label>Activation<select aria-label="Layer activation" value={activation} disabled={busy} onChange={event => setActivation(event.target.value as Activation)}>{ACTIVATIONS.map(value => <option key={value} value={value}>{value === 'relu' ? 'ReLU' : value}</option>)}</select></label></div>
             <div className="simple-position"><strong>{progress.nextField}</strong><span>{sessionSize} · {width} digits per number</span></div>
             <FractionalField digits={digits} width={width} onChange={updateDigits} onEnter={nextLayer} disabled={busy} label="Weight and bias digits" inputRef={digitInputRef} />
-            <p className="simple-help">{collectingFirstWeights ? `Type exactly ${SIMPLE_INPUT_SIZE} complete weights for this neuron's inputs. Every ${width} digits completes one number; then click Finish weights to enter its bias.` : `Type digits only. Every ${width} digits completes one number. Enter all ${previous} ${previous === 1 ? 'weight' : 'weights'} for this neuron, then its bias; the next neuron's weights follow.`}</p>
-            {collectingFirstWeights && <button className="secondary-button simple-finish-weights" disabled={busy || firstWeightCount !== SIMPLE_INPUT_SIZE || digits.length % width !== 0} onClick={finishFirstNeuronWeights}>Finish weights · enter bias</button>}
+            <p className="simple-help">{collectingFirstWeights ? `Enter the first neuron's ${SIMPLE_INPUT_SIZE} weights. After the fourth complete number, the prompt switches to Bias automatically.` : `The highlighted field is next. Every ${width} digits completes one number; weights flow straight into the bias, then the next neuron starts automatically.`}</p>
             {completedValues > 0 && <div className="simple-value-preview">{Array.from({ length: Math.min(8, completedValues) }, (_, offset) => { const i = previewStart + offset; const position = collectingFirstWeights ? -1 : i % (previous + 1); const neuron = collectingFirstWeights ? 1 : Math.floor(i / (previous + 1)) + 1; const isBias = !collectingFirstWeights && position === previous; return <div key={i} className={isBias ? 'bias' : ''}><span>n{neuron} · {isBias ? 'bias' : `w${collectingFirstWeights ? i + 1 : position + 1}`}</span><strong className="mono">0.{digits.slice(i * width, (i + 1) * width)}</strong></div>; })}{completedValues > 8 && <small>Showing the latest 8 of {completedValues} numbers.</small>}</div>}
-            <div className={`simple-completion ${progress.complete ? 'ready' : ''}`}>{collectingFirstWeights ? firstWeightCount === SIMPLE_INPUT_SIZE ? `${SIMPLE_INPUT_SIZE} input weights entered. Finish weights, then enter the bias.` : `Enter weight ${firstWeightCount + 1} of ${SIMPLE_INPUT_SIZE}.` : progress.complete ? `${progress.completedNeurons} complete ${progress.completedNeurons === 1 ? 'neuron' : 'neurons'}. Add another, press Enter for a new layer, or save.` : `Finish ${progress.nextField.toLowerCase()} and the neuron’s bias to continue.`}</div>
+            <div className={`simple-completion ${progress.complete ? 'ready' : ''}`}>{collectingFirstWeights ? `Enter weight ${firstWeightCount + 1} of ${SIMPLE_INPUT_SIZE}.` : progress.complete ? `${progress.completedNeurons} complete ${progress.completedNeurons === 1 ? 'neuron' : 'neurons'}. Add another, press Enter for a new layer, or save.` : `Complete ${progress.nextField.toLowerCase()} to continue.`}</div>
             <div className="simple-builder-actions"><button className="secondary-button" disabled={busy || !progress.complete} onClick={nextLayer}>New layer <kbd>Enter</kbd></button><button className="primary-button" disabled={busy || !canSave} onClick={() => void saveModel()}>{!digits && layers.length ? 'Save completed layers' : isHostedBrowserMode ? 'Save model in this browser' : 'Save model locally'}</button></div>
             {layers.length > 0 && <div className="simple-layer-summary">{layers.slice(-8).map((layer, offset) => { const i = Math.max(0, layers.length - 8) + offset; return <span key={i}>Layer {i + 1} · {existingSizes[i + 1]} neurons · {layer.activation} ✓</span>; })}{layers.length > 8 && <span>Latest 8 of {layers.length} completed layers.</span>}</div>}
             <button className="text-button simple-reset" disabled={busy} onClick={() => { setStarted(false); setLayers([]); setDigits(''); setError(''); }}>Start a new model</button>

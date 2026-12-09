@@ -20,11 +20,11 @@ test('simple entry enforces weights and bias, Enter creates a layer, and local s
   await expect(page.getByRole('status')).toContainText('Restored your unfinished model');
   await page.getByRole('textbox', { name: 'Weight and bias digits' }).click();
   await expect(page.getByRole('button', { name: 'Save model locally' })).toBeDisabled();
-  await expect(page.getByRole('button', { name: /Finish weights/ })).toBeDisabled();
+  await expect(page.locator('.simple-position strong')).toContainText('Weight 3 of 4');
   await page.keyboard.press('Enter');
   await expect(page.getByRole('alert')).toContainText('exactly 4 weights');
   await page.keyboard.type('375125');
-  await page.getByRole('button', { name: /Finish weights/ }).click();
+  await expect(page.locator('.simple-position strong')).toHaveText('Bias');
   await page.keyboard.press('Enter');
   await expect(page.getByRole('alert')).toContainText('bias');
   await page.keyboard.type('100600300200100200100200300400300200300400500400');
@@ -199,8 +199,9 @@ test('simple builder cannot accept non-digits or finish a partially entered numb
   await expect(page.getByRole('button', { name: 'Save model locally' })).toBeDisabled();
   await page.getByRole('textbox', { name: 'Weight and bias digits' }).fill('');
   await page.keyboard.type('123456789012');
+  await expect(page.locator('.simple-position strong')).toHaveText('Bias');
   await page.keyboard.type('3');
-  await expect(page.getByRole('alert')).toContainText('exactly 4 input weights');
+  await expect(page.locator('.simple-digit-count')).toHaveText('1/3');
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.screenshot({ path: 'test-results/simple-studio-mobile.png', fullPage: true });
@@ -240,7 +241,7 @@ test('model changes keep a local restore point that can be toggled', async ({ pa
   await page.getByRole('button', { name: /Start typing/ }).click();
   await page.getByRole('textbox', { name: 'Weight and bias digits' }).click();
   await page.keyboard.type('100200300400');
-  await page.getByRole('button', { name: /Finish weights/ }).click();
+  await expect(page.locator('.simple-position strong')).toHaveText('Bias');
   await page.keyboard.type('500');
   await page.getByRole('button', { name: 'Save model locally' }).click();
   await expect(page.getByRole('heading', { name: 'Restore point test' })).toBeVisible();
@@ -249,4 +250,23 @@ test('model changes keep a local restore point that can be toggled', async ({ pa
   expect((await (await page.request.get('/api/state')).json()).model).toEqual(original.model);
   await page.getByRole('button', { name: /Restore/ }).click();
   await expect(page.getByRole('heading', { name: 'Restore point test' })).toBeVisible();
+});
+
+test('simple builder allows a hidden layer wider than four neurons', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('textbox', { name: 'Model name', exact: true }).fill('Wide hidden layer');
+  await page.getByRole('button', { name: /Start typing/ }).click();
+  await page.getByRole('textbox', { name: 'Weight and bias digits' }).click();
+  await page.keyboard.type('100'.repeat(25));
+  await expect(page.locator('.simple-completion')).toContainText('5 complete neurons');
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('LAYER 2', { exact: true })).toBeVisible();
+  await expect(page.locator('.simple-position strong')).toHaveText('Weight 1 of 5');
+  await expect(page.getByRole('textbox', { name: 'Weight and bias digits' })).toBeFocused();
+  await page.keyboard.type('100'.repeat(6));
+  await page.getByRole('button', { name: 'Save model locally' }).click();
+
+  const model = (await (await page.request.get('/api/state')).json()).model;
+  expect(model.layers[0].weights).toHaveLength(5);
+  expect(model.layers[1].weights).toEqual([[.1, .1, .1, .1, .1]]);
 });

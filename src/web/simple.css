@@ -55,7 +55,6 @@
 .network-decoded{margin-top:13px}
 @media(max-width:650px){.codec-step-heading{align-items:flex-start;flex-direction:column}.codec-step-heading strong{text-align:left}}
 .simple-setup{grid-template-columns:1fr 160px}
-.simple-finish-weights{width:100%;justify-content:center;padding:12px;font-size:11px;margin-top:12px}
 .codec-input-adaptation{margin:15px 0;padding:14px 16px;border:1px solid #655936;border-radius:8px;background:#282518}
 .codec-input-adaptation .codec-step-label{color:#d5bf76}
 .codec-input-adaptation p{margin:6px 0;color:#d2c69a;font-size:11px;line-height:1.7}
