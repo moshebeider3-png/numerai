@@ -1,14 +1,13 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import { ACTIVATIONS, ENTRY_SIZES, SIMPLE_INPUT_SIZE, SIMPLE_MAX_HIDDEN_NEURONS, TextDecoder as NumeraiTextDecoder, TextEncoder as NumeraiTextEncoder, TEXT_CODEC_FORMAT, TEXT_VOCABULARY_VERSION, chunkInputSequence, digitsForEntrySize, layerEntryProgress, modelFromDigitLayers, parseTokenIdSequence, preflightArchitecture, requireCompleteLayer, roundTokenOutputs, type ChunkedInput, type Activation, type DigitLayer, type ExecutionTrace } from '../engine/index.js';
+import { ACTIVATIONS, ENTRY_SIZES, SIMPLE_INPUT_SIZE, SIMPLE_MAX_HIDDEN_NEURONS, digitsForEntrySize, layerEntryProgress, modelFromDigitLayers, parseModel, preflightArchitecture, requireCompleteLayer, type Activation, type DigitLayer, type ExecutionTrace, type NetworkModel } from '../engine/index.js';
 import { api, ApiError, isHostedBrowserMode, type StudioState } from './api.js';
 import type { SavedModel, SavedModelSummary } from '../server/storage.js';
 import { StudioApp } from './App.js';
-import { TraceLayer } from './Execution.js';
-import { displayNumber } from './format.js';
 import { DRAFT_KEY, validateBuilderDraft, type BuilderDraft } from './draft.js';
+import { NetworkChat } from './NetworkChat.js';
 
-const textEncoder = new NumeraiTextEncoder();
-const textDecoder = new NumeraiTextDecoder();
+const RESTORE_POINT_KEY = 'numerai-previous-model-v1';
+const RESTORE_POINT_STORAGE_LIMIT = 1_500_000;
 
 function SizeSelect({ value, onChange, disabled, label = 'Number size' }: { value: number; onChange: (value: number) => void; disabled: boolean; label?: string }) {
   return <label>{label}<select value={value} disabled={disabled} onChange={event => onChange(Number(event.target.value))}>{ENTRY_SIZES.map(size => <option key={size} value={size}>{`${size} (${digitsForEntrySize(size)} ${digitsForEntrySize(size) === 1 ? 'digit' : 'digits'})`}</option>)}</select></label>;
@@ -28,7 +27,8 @@ export function App() {
 
 function SimpleStudio() {
   const [state, setState] = useState<StudioState | null>(null);
-  const [tab, setTab] = useState<'create' | 'codec' | 'saved'>('create');
+  const [restorePoint, setRestorePoint] = useState<NetworkModel | null>(null);
+  const [tab, setTab] = useState<'create' | 'chat' | 'saved'>('create');
   const [size, setSize] = useState(8);
   const [sessionSize, setSessionSize] = useState(8);
   const [name, setName] = useState('My network');
@@ -38,23 +38,13 @@ function SimpleStudio() {
   const [digits, setDigits] = useState('');
   const [activation, setActivation] = useState<Activation>('relu');
   const [saved, setSaved] = useState<SavedModelSummary[]>([]);
-  const [textToEncode, setTextToEncode] = useState('');
-  const [encodedTokenIds, setEncodedTokenIds] = useState<number[] | null>(null);
-  const [idsToDecode, setIdsToDecode] = useState('');
-  const [decodedText, setDecodedText] = useState<string | null>(null);
-  const [networkDecodedText, setNetworkDecodedText] = useState<string | null>(null);
-  const [roundedOutputIds, setRoundedOutputIds] = useState<number[] | null>(null);
-  const [networkDecodeError, setNetworkDecodeError] = useState('');
-  const [chunkedInput, setChunkedInput] = useState<ChunkedInput | null>(null);
-  const [pipelineTraces, setPipelineTraces] = useState<ExecutionTrace[] | null>(null);
-  const [traceChunkPage, setTraceChunkPage] = useState(0);
-  const [traceLayerPage, setTraceLayerPage] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const lock = useRef(false);
   const digitInputRef = useRef<HTMLInputElement>(null);
   const restored = useRef(false);
+  const restorePointLoaded = useRef(false);
   const draftWarning = useRef(false);
   const width = digitsForEntrySize(sessionSize);
   const existingSizes = inputSize === null ? [] : [inputSize];
@@ -72,7 +62,19 @@ function SimpleStudio() {
     catch (error) { setError(error instanceof Error ? error.message : 'Could not read local models.'); }
   }
   useEffect(() => { void api<StudioState>('/api/state').then(setState, error => setError(error.message)); void refreshSaved(); }, []);
-  useEffect(() => { setTraceChunkPage(0); setTraceLayerPage(0); }, [pipelineTraces]);
+  useEffect(() => {
+    if (!state || restorePointLoaded.current) return;
+    restorePointLoaded.current = true;
+    try {
+      const raw = localStorage.getItem(RESTORE_POINT_KEY);
+      if (!raw) return;
+      if (raw.length > RESTORE_POINT_STORAGE_LIMIT || raw.length * 2 > state.budget.memoryBytes / 4) throw new Error('Restore point exceeds the configured memory budget.');
+      setRestorePoint(parseModel(JSON.parse(raw), state.budget));
+    } catch {
+      try { localStorage.removeItem(RESTORE_POINT_KEY); } catch { /* Keep the load error visible if storage is unavailable. */ }
+      setNotice('A previous model restore point could not be loaded with the current settings. Saved models are unaffected.');
+    }
+  }, [state]);
   useEffect(() => {
     if (!state || restored.current) return;
     restored.current = true;
@@ -98,17 +100,30 @@ function SimpleStudio() {
     return () => { window.clearTimeout(timeout); window.removeEventListener('pagehide', persist); };
   }, [state, started, name, inputSize, sessionSize, layers, digits, activation]);
 
-  async function mutate<T extends StudioState>(path: string, method: string, body: Record<string, unknown>): Promise<T | null> {
-    if (!state || lock.current) return null;
+  async function mutate<T extends StudioState>(path: string, method: string, body: Record<string, unknown>, rethrow = false): Promise<T | null> {
+    if (!state || lock.current) {
+      if (rethrow) throw new Error(!state ? 'NumerAI is still starting. Try again in a moment.' : 'Another model request is running. Wait for it to finish, then retry.');
+      return null;
+    }
     lock.current = true; setBusy(true); setError('');
     try {
       const data = await api<T>(path, method, { ...body, revision: body.revision ?? state.revision });
+      if (path === '/api/model' && method.toUpperCase() === 'PUT') {
+        setRestorePoint(state.model);
+        try {
+          const snapshot = JSON.stringify(state.model);
+          if (snapshot.length > RESTORE_POINT_STORAGE_LIMIT || snapshot.length * 2 > state.budget.memoryBytes / 4) throw new Error('Restore point is too large for browser storage.');
+          localStorage.setItem(RESTORE_POINT_KEY, snapshot);
+        } catch { setNotice(`Previous model “${state.model.name}” can be restored until this page is reloaded.`); }
+      }
       setState(data); return data;
     } catch (error) {
-      setError(error instanceof Error ? error.message : 'Request failed.');
+      const message = error instanceof Error ? error.message : 'Request failed.';
+      setError(message);
       if (error instanceof ApiError && error.status === 409) {
         try { setState(await api<StudioState>('/api/state')); } catch { /* Preserve the original useful error and unfinished draft. */ }
       }
+      if (rethrow) throw error instanceof Error ? error : new Error(message);
       return null;
     }
     finally { lock.current = false; setBusy(false); }
@@ -171,88 +186,34 @@ function SimpleStudio() {
       if (!updated) return;
       const data = await mutate<StudioState & { saved: SavedModel }>('/api/models', 'POST', { revision: updated.revision, entrySize: sessionSize });
       if (!data) return;
-      setNotice(`Saved “${model.name}” ${isHostedBrowserMode ? 'in this browser on this device' : 'on your computer'}.`); setTab('codec'); setStarted(false); setLayers([]); setDigits(''); await refreshSaved();
+      setNotice(`Saved “${model.name}” ${isHostedBrowserMode ? 'in this browser on this device' : 'on your computer'}.`); setTab('chat'); setStarted(false); setLayers([]); setDigits(''); await refreshSaved();
     } catch (error) { setError(error instanceof Error ? error.message : 'Model could not be saved.'); }
-  }
-  function encodeText() {
-    try {
-      const ids = textEncoder.encode(textToEncode);
-      setEncodedTokenIds(ids); setIdsToDecode(JSON.stringify(ids)); setDecodedText(null); setNetworkDecodedText(null); setRoundedOutputIds(null); setNetworkDecodeError(''); setChunkedInput(null); setPipelineTraces(null); setError('');
-      setNotice(`Encoded ${textToEncode.length} UTF-16 code units as ${ids.length} vocabulary token IDs.`);
-    } catch (error) { setError(error instanceof Error ? error.message : 'Text could not be encoded.'); }
-  }
-  function decodeIds() {
-    try {
-      const decoded = textDecoder.decode(parseTokenIdSequence(idsToDecode));
-      setDecodedText(decoded); setError(''); setNotice('Decoded the token IDs without changing their order or spacing.');
-    } catch (error) { setDecodedText(null); setError(error instanceof Error ? error.message : 'Token IDs could not be decoded.'); }
-  }
-  async function copyIds() {
-    if (!encodedTokenIds) return;
-    await copyText(encodedTokenIds.join(', '), 'numerical token sequence');
-  }
-  async function copyText(text: string, label: string) {
-    try {
-      if (!navigator.clipboard?.writeText) throw new Error('Clipboard access is unavailable.');
-      await navigator.clipboard.writeText(text); setNotice(`Copied the ${label}.`);
-    } catch { setError(`Clipboard access is unavailable. You can still select and copy the ${label}.`); }
-  }
-  function exportIds() {
-    if (!encodedTokenIds) return;
-    const payload = { format: TEXT_CODEC_FORMAT, vocabularyVersion: TEXT_VOCABULARY_VERSION, ids: encodedTokenIds };
-    const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2) + '\n'], { type: 'application/json' }));
-    const link = document.createElement('a'); link.href = url; link.download = 'numerai-token-ids.json'; link.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
-  async function runFullFlow() {
-    if (!state || busy || lock.current) return;
-    setError(''); setNotice(''); setPipelineTraces(null); setNetworkDecodedText(null); setRoundedOutputIds(null); setNetworkDecodeError(''); setChunkedInput(null);
-    if (textToEncode.length * 24 > state.budget.memoryBytes) {
-      setEncodedTokenIds(null); setError('This message is too large for the current memory budget.'); return;
-    }
-    let ids: number[];
-    try { ids = textEncoder.encode(textToEncode); }
-    catch (error) { setEncodedTokenIds(null); setError(error instanceof Error ? error.message : 'Text could not be encoded.'); return; }
-    setEncodedTokenIds(ids); setIdsToDecode(JSON.stringify(ids)); setDecodedText(null);
-    let chunks: ChunkedInput;
-    try { chunks = chunkInputSequence(ids, state.model.inputSize, state.budget); }
-    catch (error) { setError(error instanceof Error ? error.message : 'Text could not be divided into model-sized inputs.'); return; }
-    setChunkedInput(chunks);
-    const result = await mutate<StudioState & { batchExecution: ExecutionTrace[] }>('/api/execute-batch', 'POST', { chunks: chunks.chunks.map(chunk => chunk.values) });
-    if (result?.batchExecution) {
-      setPipelineTraces(result.batchExecution);
-      const outputs = result.batchExecution.flatMap(trace => trace.outputs);
-      try {
-        const outputIds = roundTokenOutputs(outputs);
-        setRoundedOutputIds(outputIds);
-        setNetworkDecodedText(textDecoder.decode(outputIds));
-        setNotice('Rounded network outputs to the nearest token IDs and decoded the English result.');
-      } catch (error) {
-        setNetworkDecodedText(null);
-        setNetworkDecodeError(error instanceof Error ? error.message : 'The network output is not a valid token-ID sequence.');
-      }
-    }
-  }
-  function updateTextToEncode(value: string) {
-    setTextToEncode(value); setEncodedTokenIds(null); setDecodedText(null); setPipelineTraces(null); setNetworkDecodedText(null); setRoundedOutputIds(null); setNetworkDecodeError(''); setChunkedInput(null); setError(''); setNotice('');
   }
   async function load(id: string) {
     if (busy) return;
     try {
       const data = await api<SavedModel>(`/api/models/${id}`);
-      if (await mutate('/api/model', 'PUT', { model: data.model })) { setTab('codec'); setNotice(`Loaded “${data.name}”.`); }
+      if (await mutate('/api/model', 'PUT', { model: data.model })) { setTab('chat'); setNotice(`Loaded “${data.name}”.`); }
     } catch (error) { setError(error instanceof Error ? error.message : 'Could not load model.'); }
+  }
+  async function restorePreviousModel() {
+    if (!restorePoint || busy) return;
+    const previous = restorePoint;
+    try {
+      if (await mutate('/api/model', 'PUT', { model: previous })) {
+        setNotice(`Restored the previous model: ${previous.name}.`);
+        setTab('chat');
+      }
+    } catch (error) { setError(error instanceof Error ? error.message : 'The previous model could not be restored.'); }
   }
   const completedValues = Math.floor(digits.length / width);
   const previewStart = Math.max(0, completedValues - 8);
-  const pipelineOutputs = pipelineTraces?.flatMap(trace => trace.outputs) ?? [];
-  const visibleChunkStart = traceChunkPage * 4;
-  const visibleChunks = chunkedInput?.chunks.slice(visibleChunkStart, visibleChunkStart + 4) ?? [];
   const validSetup = !!name.trim();
   return <div className="simple-app">
     <header className="simple-header"><a href="/" className="brand"><img src="/favicon.svg" alt="" />Numer<span className="accent">AI</span></a><span className="connection"><i />{isHostedBrowserMode ? 'Runs on this device' : 'Local only'}</span></header>
-    <main className="simple-main"><div className="simple-intro"><h1>Make a network.<br /><span className="accent">Just type numbers.</span></h1><p>Start with four inputs. Weights, then bias.</p></div>
-      <nav className="simple-nav" aria-label="Main"><button className={tab === 'create' ? 'active' : ''} onClick={() => setTab('create')}>Create</button><button className={tab === 'codec' ? 'active' : ''} onClick={() => setTab('codec')}>Text codec</button><button className={tab === 'saved' ? 'active' : ''} onClick={() => { setTab('saved'); void refreshSaved(); }}>Saved models <span>{saved.length}</span></button></nav>
+    <main className="simple-main"><div className="simple-intro"><h1>{tab === 'chat' ? <>Message your network.<br /><span className="accent">See every calculation.</span></> : tab === 'saved' ? <>Your saved<br /><span className="accent">networks.</span></> : <>Make a network.<br /><span className="accent">Just type numbers.</span></>}</h1><p>{tab === 'chat' ? 'Send English through your model, then expand any reply to inspect the numbers.' : tab === 'saved' ? 'Load a local model to continue.' : 'Start with four inputs. Weights, then bias.'}</p></div>
+      <nav className="simple-nav" aria-label="Main"><button className={tab === 'create' ? 'active' : ''} onClick={() => setTab('create')}>Create</button><button className={tab === 'chat' ? 'active' : ''} onClick={() => setTab('chat')}>Chat</button><button className={tab === 'saved' ? 'active' : ''} onClick={() => { setTab('saved'); void refreshSaved(); }}>Saved models <span>{saved.length}</span></button></nav>
+      {restorePoint && <div className="model-restore-bar"><span>Restore point from before the latest model change</span><button className="secondary-button" type="button" disabled={busy} onClick={() => void restorePreviousModel()}>Restore “{restorePoint.name}”</button></div>}
       {error && <div className="error-box" role="alert">{error}</div>}{notice && <div className="simple-notice" role="status">{notice}</div>}
       {!state ? <div className="simple-card">{isHostedBrowserMode ? 'Starting NumerAI in this browser…' : 'Connecting to the local server…'}{error && <button className="primary-button simple-start" onClick={() => window.location.reload()}>Reconnect</button>}</div> : <>
         {tab === 'create' && <section className="simple-card" aria-label="Number builder">
@@ -269,35 +230,11 @@ function SimpleStudio() {
             <button className="text-button simple-reset" disabled={busy} onClick={() => { setStarted(false); setLayers([]); setDigits(''); setError(''); }}>Start a new model</button>
           </>}
         </section>}
-        {tab === 'codec' && <section className="simple-card" aria-label="English text and numerical token codec">
-          <div className="simple-layer-heading"><div><span className="eyebrow">REVERSIBLE VOCABULARY CODEC · VERSION {TEXT_VOCABULARY_VERSION}</span><h2>Send English through your network</h2></div><span className="tiny-badge">NO LLM</span></div>
-          <p className="simple-help">Type a message and run the whole path once: NumerAI encodes it, executes your active network, then decodes the values your network produced. The calculation trace is available below.</p>
-          <div className="codec-panel codec-full-flow"><label htmlFor="codec-source">Your message</label><textarea id="codec-source" rows={5} value={textToEncode} onChange={event => updateTextToEncode(event.target.value)} placeholder="Type an English message…" /><button className="primary-button" disabled={busy} onClick={() => void runFullFlow()}>Run full flow with {state.model.name}</button>
-            <p className="codec-count">Active network: {state.model.inputSize} inputs · {state.model.layers.length} {state.model.layers.length === 1 ? 'layer' : 'layers'}</p>
-          </div>
-          {encodedTokenIds !== null && <section className="codec-flow-results" aria-label="Full flow results">
-            <div className="codec-result-step"><span className="codec-step-label">1 · ENCODED INPUT</span><p>{encodedTokenIds.length} vocabulary IDs · {TEXT_VOCABULARY_VERSION}</p><textarea className="codec-numbers" aria-label="Encoded token IDs" readOnly rows={3} value={encodedTokenIds.join(', ')} /><div className="codec-actions"><button className="secondary-button" onClick={() => void copyIds()}>Copy IDs</button><button className="secondary-button" onClick={exportIds}>Export JSON</button></div></div>
-            {chunkedInput && <div className="codec-input-adaptation" role="status"><span className="codec-step-label">MODEL-SIZED WINDOWS · {chunkedInput.originalSize} IDS → {chunkedInput.chunks.length} × {chunkedInput.inputSize} INPUTS</span><p>All tokens are processed in order across independent windows. {chunkedInput.paddingCount ? `Added ${chunkedInput.paddingCount} trailing zeros to complete the final short window${chunkedInput.chunks.length > 1 ? 's' : ''}.` : 'No padding was needed.'}</p></div>}
-            {pipelineTraces && <>
-              <div className="codec-result-step"><span className="codec-step-label">2 · NETWORK OUTPUT</span><p className="simple-help">These are the actual values calculated by {state.model.name} across {pipelineTraces.length} {pipelineTraces.length === 1 ? 'window' : 'windows'}.</p><textarea className="codec-numbers" aria-label="Network output numbers" readOnly rows={3} value={pipelineOutputs.map(value => String(value)).join(', ')} /><div className="simple-output-values">{pipelineOutputs.slice(0, 16).map((value, i) => <strong className="mono" key={i} title={String(value)}>{displayNumber(value)}</strong>)}</div>{pipelineOutputs.length > 16 && <p className="simple-help">Showing the first 16 of {pipelineOutputs.length} output values.</p>}</div>
-              <div className="codec-result-step"><span className="codec-step-label">3 · ROUNDED TOKEN IDs</span><p className="simple-help">Each raw network value is rounded to the nearest whole number before decoding.</p>{roundedOutputIds !== null ? <><textarea className="codec-numbers" aria-label="Rounded output token IDs" readOnly rows={3} value={roundedOutputIds.join(', ')} /><button className="secondary-button" onClick={() => void copyText(roundedOutputIds.join(', '), 'rounded output token IDs')}>Copy rounded IDs</button></> : <p className="codec-decode-error" role="status">{networkDecodeError || 'Network outputs could not be rounded to safe token IDs.'}</p>}</div>
-              <div className="codec-result-step"><span className="codec-step-label">4 · ENGLISH OUTPUT</span>{networkDecodedText !== null ? <div className="network-decoded"><pre aria-label="Decoded network text">{networkDecodedText}</pre><button className="secondary-button" onClick={() => void copyText(networkDecodedText, 'decoded network text')}>Copy English output</button></div> : <p className="codec-decode-error" role="status">{networkDecodeError || 'Rounded outputs must match NumerAI vocabulary IDs or character fallback IDs.'}</p>}</div>
-              <details className="codec-trace-details"><summary>Expand to inspect the full calculation</summary>
-                <section className="codec-calculation" aria-label="Neural network calculation step">
-                  <div className="codec-step-heading"><span>NETWORK CALCULATION</span><strong>{state.model.name}</strong></div>
-                  <p className="simple-help">Every row shows the real weight × input products, weighted sum, bias addition, and activation result for each model-sized window.</p>
-                  {chunkedInput && chunkedInput.chunks.length > 4 && <div className="pagination"><span>Windows {visibleChunkStart + 1}–{Math.min(visibleChunkStart + 4, chunkedInput.chunks.length)} of {chunkedInput.chunks.length}</span><button disabled={traceChunkPage === 0} onClick={() => setTraceChunkPage(page => page - 1)}>Previous windows</button><button disabled={visibleChunkStart + 4 >= chunkedInput.chunks.length} onClick={() => setTraceChunkPage(page => page + 1)}>Next windows</button></div>}
-                  {visibleChunks.map(chunk => { const trace = pipelineTraces[chunk.index]; return <details className="codec-window-trace" key={chunk.index} open={chunk.index === visibleChunkStart}><summary>Window {chunk.index + 1} · {chunk.start === chunk.end ? 'empty message' : `token positions ${chunk.start + 1}–${chunk.end}`}{chunk.paddingCount ? ` · ${chunk.paddingCount} padded zeros` : ''}</summary><p className="codec-input-vector mono">Values sent into the network: [{chunk.values.map(value => displayNumber(value)).join(', ')}]</p><div className="trace-title"><h3>Calculation by layer</h3><span className="subtle">{trace.layers.length} layers · full precision retained in the engine</span></div>{trace.layers.length > 12 && <div className="pagination"><span>Layers {traceLayerPage * 12 + 1}–{Math.min((traceLayerPage + 1) * 12, trace.layers.length)} of {trace.layers.length}</span><button disabled={traceLayerPage === 0} onClick={() => setTraceLayerPage(page => page - 1)}>Previous layers</button><button disabled={(traceLayerPage + 1) * 12 >= trace.layers.length} onClick={() => setTraceLayerPage(page => page + 1)}>Next layers</button></div>}{trace.layers.slice(traceLayerPage * 12, (traceLayerPage + 1) * 12).map(layer => <TraceLayer key={layer.index} layer={layer} last={layer.index === trace.layers.length - 1} />)}</details>; })}
-                </section>
-              </details>
-            </>}
-          </section>}
-          <details className="codec-standalone"><summary>Standalone encode or decode tools</summary><div className="codec-grid">
-            <div className="codec-panel"><span className="codec-step-label">ENCODE ONLY</span><h3>English → token IDs</h3><button className="secondary-button" onClick={encodeText}>Encode text → IDs</button></div>
-            <div className="codec-panel"><span className="codec-step-label">DECODE ONLY</span><h3>Token IDs → English</h3><label htmlFor="codec-ids">Paste IDs, or a NumerAI token JSON export</label><textarea id="codec-ids" rows={5} value={idsToDecode} onChange={event => setIdsToDecode(event.target.value)} placeholder="For example: 140, 1, 2, 3" /><button className="primary-button" onClick={decodeIds}>Decode IDs → text</button>{decodedText !== null && <><label htmlFor="codec-decoded">Decoded text</label><textarea id="codec-decoded" rows={6} readOnly value={decodedText} /><button className="secondary-button" onClick={() => void copyText(decodedText, 'decoded text')}>Copy text</button></>}</div>
-          </div></details>
-          <p className="codec-note">Token IDs are identifiers, not learned embeddings. This reversible codec does not understand or generate language. The full flow rounds numerical outputs to whole-number token IDs; those IDs must still exist in the vocabulary to decode.</p>
-        </section>}
+        <div className="chat-tab-content" hidden={tab !== 'chat'}><NetworkChat state={state} busy={busy} execute={async chunks => {
+          const result = await mutate<StudioState & { batchExecution: ExecutionTrace[] }>('/api/execute-batch', 'POST', { chunks }, true);
+          if (!result) throw new Error('NumerAI did not return calculation results. Retry this message.');
+          return result;
+        }} /></div>
         {tab === 'saved' && <section className="simple-card" aria-label="Saved models"><h2>{isHostedBrowserMode ? 'Saved on this device' : 'On your computer'}</h2><p className="simple-help">{isHostedBrowserMode ? 'Models stay in this browser on this device. Use Export JSON to move them to another device.' : 'Models are JSON files that stay saved when you close NumerAI.'}</p>{saved.length ? <div className="simple-saved-list">{saved.map(model => <div key={model.id}><div><strong>{model.name}</strong><span>{new Date(model.savedAt).toLocaleString()}</span></div><button className="secondary-button" disabled={busy} onClick={() => void load(model.id)}>Load →</button></div>)}</div> : <div className="simple-empty">Your saved models will appear here.</div>}<details className="simple-save-location"><summary>Save location</summary><span className="mono">{state.modelDirectory}</span></details></section>}
       </>}
       <footer className="simple-footer"><span>Calculations run in this browser.</span><a href="/?studio=1">Open inspector & chat ↗</a></footer>

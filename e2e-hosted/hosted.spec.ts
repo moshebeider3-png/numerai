@@ -24,7 +24,7 @@ test('hosted mobile page calculates in-browser and saves models on that device',
   await page.goto('/');
   await page.getByRole('button', { name: 'Saved models' }).click();
   await expect(page.getByRole('heading', { name: 'Saved on this device' })).toBeVisible();
-  await expect(page.getByText('First experiment', { exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Saved models' }).getByText('First experiment', { exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   expect(apiRequests).toEqual([]);
 });
