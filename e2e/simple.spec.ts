@@ -150,9 +150,10 @@ test('chat wraps out-of-range network outputs into valid vocabulary IDs', async 
   await page.getByRole('button', { name: 'Chat', exact: true }).click();
   await page.getByRole('textbox', { name: 'Message to NumerAI' }).fill('hello');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(page.locator('.chat-warning')).toHaveCount(0);
+  await page.locator('details.chat-calculation > summary').click();
   await expect(page.locator('.chat-warning').first()).toContainText('1 network value was converted');
   await expect(page.locator('.chat-response')).not.toContainText('⟦740050⟧');
-  await page.locator('details.chat-calculation > summary').click();
   const allTokenIds = await page.getByLabel('All valid output token IDs').textContent();
   const ids = (allTokenIds ?? '').replace(/^\[|\]$/g, '').split(', ').map(Number);
   expect(ids).toHaveLength(2);

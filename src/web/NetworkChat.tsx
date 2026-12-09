@@ -199,6 +199,7 @@ function ChatCalculation({ turn }: { turn: ChatTurn }) {
       {turn.encodedIds && <div className="chat-sequence"><span>Encoded input · {turn.encodedIds.length} token IDs · vocabulary {TEXT_VOCABULARY_VERSION}</span><code aria-label="Encoded token IDs">{turn.encodedIds.join(', ')}</code></div>}
       {turn.chunkedInput && <p className="chat-flow-summary">Processed {turn.chunkedInput.originalSize} token IDs in {turn.chunkedInput.chunks.length} window{turn.chunkedInput.chunks.length === 1 ? '' : 's'} of {turn.chunkedInput.inputSize} inputs. {turn.chunkedInput.paddingCount ? `Added ${turn.chunkedInput.paddingCount} trailing zero${turn.chunkedInput.paddingCount === 1 ? '' : 's'}.` : 'No padding was needed.'}</p>}
       {turn.tokenIds && <div className="chat-sequence"><span>All valid output token IDs</span><code aria-label="All valid output token IDs">{turn.tokenIds.join(', ')}</code></div>}
+      {turn.normalizationNotice && <p className="chat-warning">{turn.normalizationNotice}</p>}
       {!!turn.adjustmentCount && <p className="chat-flow-summary">Each network value is rounded to an integer. IDs below 1 become 1; IDs above {TEXT_VOCABULARY.length} wrap through the valid range. For example, with a limit of 500, 501 becomes 1 and 1203 becomes 203.</p>}
       <details className="learning-map" onToggle={event => setShowMap(event.currentTarget.open)}><summary>See the network structure</summary>{showMap && <><p>Circles represent values. Lines show the connections and weight signs for this model. The values shown are from the first input window.</p><NetworkDiagram model={turn.model} execution={traces[0] ?? null} /><div className="learning-map-legend"><span><i className="positive-weight" /> Positive weight</span><span><i className="negative-weight" /> Negative weight</span><span>Hover a line to inspect its exact weight.</span></div></>}</details>
       <details className="learning-glossary"><summary>Learn how to read the calculation</summary><div className="learning-glossary-grid">
@@ -326,7 +327,7 @@ export function NetworkChat({ state, busy, execute }: NetworkChatProps) {
       const response = textDecoder.decode(normalized.ids);
       const correctionExamples = normalized.adjustments.slice(0, 3).map(item => `${displayNumber(item.value)} → ${item.tokenId}`).join('; ');
       const normalizationNotice = normalized.adjustmentCount
-        ? `${normalized.adjustmentCount} network ${normalized.adjustmentCount === 1 ? 'value was' : 'values were'} converted to valid token IDs by rounding and, where needed, clamping or wrapping. ${correctionExamples ? `Examples: ${correctionExamples}. ` : ''}Expand the calculation to see each original value and its final ID.`
+        ? `${normalized.adjustmentCount} network ${normalized.adjustmentCount === 1 ? 'value was' : 'values were'} converted to valid token IDs by rounding and, where needed, clamping or wrapping. ${correctionExamples ? `Examples: ${correctionExamples}. ` : ''}The expanded trace lists each original value and its final ID.`
         : undefined;
       updateTurn(id, { status: 'complete', encodedIds, chunkedInput, traces, tokenIds: normalized.ids, adjustmentCount: normalized.adjustmentCount, response, normalizationNotice, challengePassed: challenge ? response === challenge.target : undefined });
     } catch (error) {
@@ -394,7 +395,6 @@ export function NetworkChat({ state, busy, execute }: NetworkChatProps) {
         <div className="chat-bubble chat-assistant"><span className="chat-sender">{turn.modelName}</span>
           {turn.status === 'running' ? <p className="chat-thinking">Running the message through your network…</p> : turn.status === 'error' ? <><p className="chat-error">{turn.error}</p><div className="chat-error-actions"><button type="button" className="secondary-button" disabled={inputLocked} onClick={() => void sendMessage(turn.prompt, turn.id)}>Retry with current model</button><button type="button" className="text-button" disabled={inputLocked} onClick={() => { setDraft(turn.prompt); composerRef.current?.focus(); }}>Edit message</button></div></> : <p className="chat-response">{turn.response}</p>}
           {turn.challenge && turn.status === 'complete' && <div className={`chat-challenge-outcome ${turn.challengePassed ? 'passed' : ''}`} role="status"><strong>{turn.challengePassed ? 'Challenge complete' : 'Not matched yet'}</strong><span>Goal: “{turn.challenge.target}”</span></div>}
-          {turn.normalizationNotice && <p className="chat-warning">{turn.normalizationNotice}</p>}
           {turn.status !== 'running' && <ChatCalculation turn={turn} />}
         </div>
       </article>)}
