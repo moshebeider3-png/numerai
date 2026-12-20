@@ -173,3 +173,57 @@
 .model-restore-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;max-width:760px;margin:-10px auto 18px;padding:11px 14px;border:1px solid #405c48;border-radius:9px;background:#17251c;color:#9eb6a3;font-size:10px}
 .model-restore-bar button{padding:8px 11px;font-size:10px}
 @media(max-width:650px){.chat-challenge-list{grid-template-columns:1fr}.model-restore-bar{align-items:flex-start;flex-direction:column}.chat-challenge-outcome{align-items:flex-start;flex-direction:column}}
+
+.simple-main.levels-main{max-width:1080px}
+.simple-nav{flex-wrap:wrap}
+.simple-nav button{padding-left:14px;padding-right:14px}
+.levels-page{display:flex;flex-direction:column;gap:16px}
+.levels-overview{display:grid;grid-template-columns:minmax(0,1fr) 190px;align-items:center;gap:26px;padding:24px 26px;border:1px solid #30483a;border-radius:15px;background:linear-gradient(130deg,#14251d,#111b18 65%,#14231c)}
+.levels-overview .eyebrow{color:#82ad8c}
+.levels-overview h2{font-size:21px;color:#d8e8dc}
+.levels-overview p{max-width:620px;margin-top:9px;color:#8fa595;font-size:12px;line-height:1.75}
+.levels-progress{padding:14px;border:1px solid #2c4335;border-radius:10px;background:#0d1712}
+.levels-progress>div:first-child{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.levels-progress strong{color:#b9f7d0;font:22px var(--mono)}
+.levels-progress strong span{color:#6d8a75;font-size:13px}
+.levels-progress small{color:#7e9885;font-size:9px}
+.levels-progress-track{height:6px;margin-top:12px;border-radius:8px;background:#24372b;overflow:hidden}
+.levels-progress-track span{display:block;height:100%;border-radius:8px;background:linear-gradient(90deg,#64b980,#b9f7d0);transition:width .25s ease}
+.levels-exact-note{padding:11px 14px;border:1px solid #4b4933;border-radius:8px;background:#211f17;color:#bcb58e;font-size:10px;line-height:1.65}
+.levels-exact-note strong{color:#e0d29d}
+.levels-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.level-card{display:flex;flex-direction:column;min-width:0;padding:19px;border:1px solid #304338;border-radius:12px;background:linear-gradient(150deg,#14211b,#111a17);transition:border-color .15s,background .15s}
+.level-card.active{border-color:#729d7a}
+.level-card.complete{border-color:#456e4e;background:linear-gradient(150deg,#17291e,#111b17)}
+.level-card-heading{display:flex;align-items:center;gap:12px;min-width:0}
+.level-number{flex:0 0 38px;width:38px;height:38px;display:grid;place-items:center;border:1px solid #3a5944;border-radius:10px;background:#1b3022;color:#b9f7d0;font:12px var(--mono)}
+.level-card-heading>div{min-width:0;flex:1}
+.level-difficulty{display:flex;align-items:center;gap:7px;margin-bottom:5px;color:#88a28e;font-size:9px}
+.level-difficulty i{width:3px;height:3px;border-radius:50%;background:#698d72}
+.level-card h3{color:#d1e3d5;font-size:14px;font-weight:550}
+.level-status{flex:0 0 auto;padding:5px 8px;border:1px solid #344c3a;border-radius:20px;color:#91ab97;font-size:8px}
+.level-status.solved{border-color:#477150;background:#203827;color:#b9ebc4}
+.level-description{margin:12px 0;color:#849b89;font-size:10px;line-height:1.6}
+.level-prompt-pair{display:grid;grid-template-columns:minmax(0,1fr) 18px minmax(0,1.4fr);align-items:center;gap:8px;padding:12px;border:1px solid #293d30;border-radius:8px;background:#0c1511}
+.level-prompt-pair>div{display:flex;flex-direction:column;gap:7px;min-width:0}
+.level-prompt-pair>div>span{color:#728b79;font-size:8px;text-transform:uppercase;letter-spacing:.7px}
+.level-prompt-pair code{color:#c8decf;font:11px/1.6 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
+.level-prompt-pair .level-target code{color:#b9f7d0}
+.level-arrow{color:#6c9777;text-align:center}
+.level-hints{margin-top:12px;border:1px solid #293c30;border-radius:7px;background:#101a15}
+.level-hints summary{padding:9px 11px;color:#9db9a4;font-size:9px;cursor:pointer;list-style-position:inside}
+.level-hints[open] summary{border-bottom:1px solid #293c30}
+.level-hints ol{display:flex;flex-direction:column;gap:7px;margin:10px 12px 11px;padding-left:17px;color:#91a698;font-size:9px;line-height:1.65}
+.level-hints li::marker{color:#80b28c}
+.level-card-footer{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:auto;padding-top:15px}
+.level-card-footer>span{color:#6f8977;font:9px var(--mono)}
+.level-card-footer button{padding:9px 11px;font-size:9px}
+.level-card-footer button span{margin-left:5px}
+.chat-active-challenge{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 12px;padding:12px 14px;border:1px solid #4b7052;border-radius:8px;background:#17271c;color:#aecab4}
+.chat-active-challenge>div>span{color:#88b994;font:8px var(--mono);letter-spacing:.8px}
+.chat-active-challenge p{margin-top:5px;font-size:10px;line-height:1.6}
+.chat-active-challenge p strong{color:#d7ebdc;font-weight:550}
+.chat-active-challenge button{font-size:9px;white-space:nowrap}
+.quick-level-list{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media(max-width:760px){.levels-grid{grid-template-columns:1fr}.levels-overview{grid-template-columns:1fr;gap:16px}.levels-progress{max-width:none}}
+@media(max-width:600px){.simple-main.levels-main{padding-left:14px;padding-right:14px}.simple-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}.simple-nav button{padding:10px 8px;font-size:11px}.levels-overview{padding:19px}.levels-overview h2{font-size:18px}.level-card{padding:15px}.level-card-heading{gap:9px}.level-number{flex-basis:33px;width:33px;height:33px}.level-status{padding:4px 6px}.level-prompt-pair{gap:5px;padding:10px}.level-card-footer{align-items:flex-end}.chat-active-challenge{align-items:flex-start}.quick-level-list{grid-template-columns:1fr}}

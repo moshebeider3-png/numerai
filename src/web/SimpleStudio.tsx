@@ -5,9 +5,23 @@ import type { SavedModel, SavedModelSummary } from '../server/storage.js';
 import { StudioApp } from './App.js';
 import { DRAFT_KEY, validateBuilderDraft, type BuilderDraft } from './draft.js';
 import { NetworkChat } from './NetworkChat.js';
+import { LevelsPage } from './LevelsPage.js';
+import { LEVEL_CHALLENGES } from './levels.js';
 
 const RESTORE_POINT_KEY = 'numerai-previous-model-v1';
 const RESTORE_POINT_STORAGE_LIMIT = 1_500_000;
+const LEVEL_PROGRESS_KEY = 'numerai-level-progress-v1';
+
+function readCompletedLevels(): string[] {
+  try {
+    const raw = localStorage.getItem(LEVEL_PROGRESS_KEY);
+    if (!raw || raw.length > 10_000) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || !('version' in parsed) || parsed.version !== 1 || !('completed' in parsed) || !Array.isArray(parsed.completed)) return [];
+    const validIds = new Set(LEVEL_CHALLENGES.map(challenge => challenge.id));
+    return [...new Set(parsed.completed.filter((id): id is string => typeof id === 'string' && validIds.has(id)))];
+  } catch { return []; }
+}
 
 function SizeSelect({ value, onChange, disabled, label = 'Number size' }: { value: number; onChange: (value: number) => void; disabled: boolean; label?: string }) {
   return <label>{label}<select value={value} disabled={disabled} onChange={event => onChange(Number(event.target.value))}>{ENTRY_SIZES.map(size => <option key={size} value={size}>{`${size} (${digitsForEntrySize(size)} ${digitsForEntrySize(size) === 1 ? 'digit' : 'digits'})`}</option>)}</select></label>;
@@ -28,7 +42,9 @@ export function App() {
 function SimpleStudio() {
   const [state, setState] = useState<StudioState | null>(null);
   const [restorePoint, setRestorePoint] = useState<NetworkModel | null>(null);
-  const [tab, setTab] = useState<'create' | 'chat' | 'saved'>('create');
+  const [tab, setTab] = useState<'create' | 'chat' | 'levels' | 'saved'>('create');
+  const [activeChallengeId, setActiveChallengeId] = useState<string | null>(null);
+  const [completedLevels, setCompletedLevels] = useState<string[]>(readCompletedLevels);
   const [size, setSize] = useState(8);
   const [sessionSize, setSessionSize] = useState(8);
   const [name, setName] = useState('My network');
@@ -62,6 +78,10 @@ function SimpleStudio() {
     catch (error) { setError(error instanceof Error ? error.message : 'Could not read local models.'); }
   }
   useEffect(() => { void api<StudioState>('/api/state').then(setState, error => setError(error.message)); void refreshSaved(); }, []);
+  useEffect(() => {
+    try { localStorage.setItem(LEVEL_PROGRESS_KEY, JSON.stringify({ version: 1, completed: completedLevels })); }
+    catch { /* Level progress remains available for this page session. */ }
+  }, [completedLevels]);
   useEffect(() => {
     if (!state || restorePointLoaded.current) return;
     restorePointLoaded.current = true;
@@ -200,13 +220,16 @@ function SimpleStudio() {
       }
     } catch (error) { setError(error instanceof Error ? error.message : 'The previous model could not be restored.'); }
   }
+  function markLevelComplete(challengeId: string) {
+    setCompletedLevels(current => current.includes(challengeId) ? current : [...current, challengeId]);
+  }
   const completedValues = Math.floor(digits.length / width);
   const previewStart = Math.max(0, completedValues - 8);
   const validSetup = !!name.trim();
   return <div className="simple-app">
     <header className="simple-header"><a href="/" className="brand"><img src="/favicon.svg" alt="" />Numer<span className="accent">AI</span></a><span className="connection"><i />{isHostedBrowserMode ? 'Runs on this device' : 'Local only'}</span></header>
-    <main className="simple-main"><div className="simple-intro"><h1>{tab === 'chat' ? <>Message your network.<br /><span className="accent">See every calculation.</span></> : tab === 'saved' ? <>Your saved<br /><span className="accent">networks.</span></> : <>Make a network.<br /><span className="accent">Just type numbers.</span></>}</h1><p>{tab === 'chat' ? 'Send English through your model, then expand any reply to inspect the numbers.' : tab === 'saved' ? 'Load a local model to continue.' : 'Start with four inputs. Weights, then bias.'}</p></div>
-      <nav className="simple-nav" aria-label="Main"><button className={tab === 'create' ? 'active' : ''} onClick={() => setTab('create')}>Create</button><button className={tab === 'chat' ? 'active' : ''} onClick={() => setTab('chat')}>Chat</button><button className={tab === 'saved' ? 'active' : ''} onClick={() => { setTab('saved'); void refreshSaved(); }}>Saved models <span>{saved.length}</span></button></nav>
+    <main className={`simple-main${tab === 'levels' ? ' levels-main' : ''}`}><div className="simple-intro"><h1>{tab === 'chat' ? <>Message your network.<br /><span className="accent">See every calculation.</span></> : tab === 'levels' ? <>Practice with<br /><span className="accent">real challenges.</span></> : tab === 'saved' ? <>Your saved<br /><span className="accent">networks.</span></> : <>Make a network.<br /><span className="accent">Just type numbers.</span></>}</h1><p>{tab === 'chat' ? 'Send English through your model, then expand any reply to inspect the numbers.' : tab === 'levels' ? 'Turn short prompts into exact replies, one level at a time.' : tab === 'saved' ? 'Load a local model to continue.' : 'Start with four inputs. Weights, then bias.'}</p></div>
+      <nav className="simple-nav" aria-label="Main"><button className={tab === 'create' ? 'active' : ''} onClick={() => setTab('create')}>Create</button><button className={tab === 'chat' ? 'active' : ''} onClick={() => setTab('chat')}>Chat</button><button className={tab === 'levels' ? 'active' : ''} onClick={() => setTab('levels')}>Levels <span>{completedLevels.length}/{LEVEL_CHALLENGES.length}</span></button><button className={tab === 'saved' ? 'active' : ''} onClick={() => { setTab('saved'); void refreshSaved(); }}>Saved models <span>{saved.length}</span></button></nav>
       {restorePoint && <div className="model-restore-bar"><span>Restore point from before the latest model change</span><button className="secondary-button" type="button" disabled={busy} onClick={() => void restorePreviousModel()}>Restore “{restorePoint.name}”</button></div>}
       {error && <div className="error-box" role="alert">{error}</div>}{notice && <div className="simple-notice" role="status">{notice}</div>}
       {!state ? <div className="simple-card">{isHostedBrowserMode ? 'Starting NumerAI in this browser…' : 'Connecting to the local server…'}{error && <button className="primary-button simple-start" onClick={() => window.location.reload()}>Reconnect</button>}</div> : <>
@@ -223,11 +246,12 @@ function SimpleStudio() {
             <button className="text-button simple-reset" disabled={busy} onClick={() => { setStarted(false); setLayers([]); setDigits(''); setError(''); }}>Start a new model</button>
           </>}
         </section>}
-        <div className="chat-tab-content" hidden={tab !== 'chat'}><NetworkChat state={state} busy={busy} execute={async chunks => {
+        <div className="chat-tab-content" hidden={tab !== 'chat'}><NetworkChat state={state} busy={busy} activeChallengeId={activeChallengeId} onActiveChallengeChange={setActiveChallengeId} onBrowseLevels={() => setTab('levels')} onChallengeComplete={markLevelComplete} execute={async chunks => {
           const result = await mutate<StudioState & { batchExecution: ExecutionTrace[] }>('/api/execute-batch', 'POST', { chunks }, true);
           if (!result) throw new Error('NumerAI did not return calculation results. Retry this message.');
           return result;
         }} /></div>
+        {tab === 'levels' && <LevelsPage completedIds={completedLevels} activeChallengeId={activeChallengeId} onStart={challengeId => { setActiveChallengeId(challengeId); setTab('chat'); }} />}
         {tab === 'saved' && <section className="simple-card" aria-label="Saved models"><h2>{isHostedBrowserMode ? 'Saved on this device' : 'On your computer'}</h2><p className="simple-help">{isHostedBrowserMode ? 'Models stay in this browser on this device. Use Export JSON to move them to another device.' : 'Models are JSON files that stay saved when you close NumerAI.'}</p>{saved.length ? <div className="simple-saved-list">{saved.map(model => <div key={model.id}><div><strong>{model.name}</strong><span>{new Date(model.savedAt).toLocaleString()}</span></div><button className="secondary-button" disabled={busy} onClick={() => void load(model.id)}>Load →</button></div>)}</div> : <div className="simple-empty">Your saved models will appear here.</div>}<details className="simple-save-location"><summary>Save location</summary><span className="mono">{state.modelDirectory}</span></details></section>}
       </>}
       <footer className="simple-footer"><span>Calculations run in this browser.</span><a href="/?studio=1">Open inspector & chat ↗</a></footer>

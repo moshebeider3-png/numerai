@@ -5,6 +5,7 @@ import { TraceLayer } from './Execution.js';
 import type { LayerTrace } from '../engine/index.js';
 import { NetworkDiagram } from './NetworkDiagram.js';
 import { displayNumber } from './format.js';
+import { getChatChallenge, getLevelChallenge, LEVEL_CHALLENGES, type ChatChallenge } from './levels.js';
 
 const textEncoder = new NumeraiTextEncoder();
 const textDecoder = new NumeraiTextDecoder();
@@ -24,26 +25,13 @@ interface ChatTurn {
   normalizationNotice?: string;
   error?: string;
   archived?: boolean;
-  challenge?: GuidedChallenge;
+  challenge?: ChatChallenge;
   challengePassed?: boolean;
-}
-
-interface GuidedChallenge {
-  id: string;
-  title: string;
-  input: string;
-  target: string;
 }
 
 const CHAT_HISTORY_KEY = 'numerai-chat-history-v1';
 const CHAT_HISTORY_LIMIT = 40;
 const CHAT_HISTORY_STORAGE_LIMIT = 400_000;
-const GUIDED_CHALLENGES: GuidedChallenge[] = [
-  { id: 'hello-hi', title: 'Return a greeting', input: 'hello', target: 'hi' },
-  { id: 'hi-hello', title: 'Answer the greeting', input: 'hi', target: 'hello' },
-  { id: 'good-yes', title: 'Reply positively', input: 'good', target: 'yes' },
-];
-
 interface StoredChatTurn {
   id: number;
   prompt: string;
@@ -69,7 +57,7 @@ function restoreChatHistory(model: NetworkModel): { turns: ChatTurn[]; notice: s
       if (typeof value.id !== 'number' || !Number.isSafeInteger(value.id) || value.id < 1 || typeof value.prompt !== 'string' || typeof value.modelName !== 'string') return [];
       if (value.prompt.length > CHAT_HISTORY_STORAGE_LIMIT || (value.response !== undefined && typeof value.response !== 'string') || (value.error !== undefined && typeof value.error !== 'string')) return [];
       const status = value.status === 'complete' || value.status === 'error' ? value.status : 'error';
-      const challenge = GUIDED_CHALLENGES.find(candidate => candidate.id === value.challengeId);
+      const challenge = getChatChallenge(value.challengeId);
       return [{
         id: value.id,
         prompt: value.prompt,
@@ -93,6 +81,10 @@ type BatchResult = StudioState & { batchExecution: ExecutionTrace[] };
 interface NetworkChatProps {
   state: StudioState;
   busy: boolean;
+  activeChallengeId: string | null;
+  onActiveChallengeChange: (challengeId: string | null) => void;
+  onBrowseLevels: () => void;
+  onChallengeComplete: (challengeId: string) => void;
   execute: (chunks: number[][]) => Promise<BatchResult | null>;
 }
 
@@ -223,7 +215,7 @@ function ChatCalculation({ turn }: { turn: ChatTurn }) {
   </details>;
 }
 
-export function NetworkChat({ state, busy, execute }: NetworkChatProps) {
+export function NetworkChat({ state, busy, activeChallengeId, onActiveChallengeChange, onBrowseLevels, onChallengeComplete, execute }: NetworkChatProps) {
   const [draft, setDraft] = useState('');
   const restoredHistory = useRef<ReturnType<typeof restoreChatHistory> | null>(null);
   if (restoredHistory.current === null) restoredHistory.current = restoreChatHistory(state.model);
@@ -236,13 +228,19 @@ export function NetworkChat({ state, busy, execute }: NetworkChatProps) {
   const [toolError, setToolError] = useState('');
   const [notice, setNotice] = useState('');
   const [historyNotice, setHistoryNotice] = useState(restoredHistory.current.notice);
-  const [activeChallenge, setActiveChallenge] = useState<GuidedChallenge | null>(null);
+  const activeChallenge = getLevelChallenge(activeChallengeId) ?? null;
   const turnNumber = useRef(turns.reduce((maximum, turn) => Math.max(maximum, turn.id), 0));
   const skipInitialPersistence = useRef(true);
   const sendLock = useRef(false);
   const transcriptRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const inputLocked = busy || sending;
+
+  useEffect(() => {
+    if (!activeChallenge) return;
+    setDraft(activeChallenge.input);
+    composerRef.current?.focus();
+  }, [activeChallenge?.id]);
 
   useEffect(() => {
     const transcript = transcriptRef.current;
@@ -285,7 +283,7 @@ export function NetworkChat({ state, busy, execute }: NetworkChatProps) {
 
   function clearChat() {
     setTurns([]);
-    setActiveChallenge(null);
+    onActiveChallengeChange(null);
     try {
       localStorage.removeItem(CHAT_HISTORY_KEY);
       setHistoryNotice('Chat cleared from this device.');
@@ -309,7 +307,7 @@ export function NetworkChat({ state, busy, execute }: NetworkChatProps) {
     setNotice('');
     if (retryId === undefined) setTurns(current => [...current, { id, prompt, modelName, model: state.model, status: 'running', challenge }]);
     else updateTurn(id, { prompt, modelName, model: state.model, status: 'running', encodedIds: undefined, chunkedInput: undefined, traces: undefined, tokenIds: undefined, adjustmentCount: undefined, response: undefined, normalizationNotice: undefined, error: undefined, archived: false, challengePassed: undefined });
-    setActiveChallenge(null);
+    onActiveChallengeChange(null);
 
     try {
       if (prompt.length * 24 > state.budget.memoryBytes) throw new Error('This message is too large for the current memory budget.');
@@ -329,7 +327,9 @@ export function NetworkChat({ state, busy, execute }: NetworkChatProps) {
       const normalizationNotice = normalized.adjustmentCount
         ? `${normalized.adjustmentCount} network ${normalized.adjustmentCount === 1 ? 'value was' : 'values were'} converted to valid token IDs by rounding and, where needed, clamping or wrapping. ${correctionExamples ? `Examples: ${correctionExamples}. ` : ''}The expanded trace lists each original value and its final ID.`
         : undefined;
-      updateTurn(id, { status: 'complete', encodedIds, chunkedInput, traces, tokenIds: normalized.ids, adjustmentCount: normalized.adjustmentCount, response, normalizationNotice, challengePassed: challenge ? response === challenge.target : undefined });
+      const challengePassed = challenge ? response === challenge.target : undefined;
+      updateTurn(id, { status: 'complete', encodedIds, chunkedInput, traces, tokenIds: normalized.ids, adjustmentCount: normalized.adjustmentCount, response, normalizationNotice, challengePassed });
+      if (challenge && challengePassed) onChallengeComplete(challenge.id);
     } catch (error) {
       updateTurn(id, { status: 'error', error: error instanceof Error ? error.message : 'The network could not process this message.' });
     } finally {
@@ -388,7 +388,8 @@ export function NetworkChat({ state, busy, execute }: NetworkChatProps) {
     </div>
     <p className="simple-help network-chat-intro">Send a message through this model. Expand any reply to inspect its encoded input, network outputs, and layer-by-layer calculations.</p>
     <p className="chat-independence-note"><strong>Each message is an independent run.</strong> Earlier chat turns are shown for reference, but they are not fed into the network as context.</p>
-    <details className="chat-challenges"><summary>Try a guided challenge</summary><p>Choose a one-token input and target. These starter challenges work best with a single output neuron; compare each result, then adjust the model and retry.</p><div className="chat-challenge-list">{GUIDED_CHALLENGES.map(challenge => <button key={challenge.id} type="button" className={activeChallenge?.id === challenge.id ? 'selected' : ''} onClick={() => { setActiveChallenge(challenge); setDraft(challenge.input); composerRef.current?.focus(); }}><strong>{challenge.title}</strong><span><code>{challenge.input}</code><b>→</b><code>{challenge.target}</code></span></button>)}</div>{activeChallenge && <p className="chat-active-challenge">Current goal: <strong>{activeChallenge.input}</strong> → <strong>{activeChallenge.target}</strong></p>}</details>
+    {activeChallenge && <div className="chat-active-challenge"><div><span>LEVEL {activeChallenge.level} GOAL</span><p>Send <strong>{activeChallenge.input}</strong> and match <strong>{activeChallenge.target}</strong> exactly.</p></div><button type="button" className="text-button" onClick={() => onActiveChallengeChange(null)}>Clear goal</button></div>}
+    <details className="chat-challenges"><summary>Quick start and levels</summary><p>Try the first challenge here, or open Levels for the full progression and optional hints.</p><div className="chat-challenge-list quick-level-list"><button type="button" className={activeChallenge?.id === 'hello-hi' ? 'selected' : ''} onClick={() => { const first = LEVEL_CHALLENGES[0]!; onActiveChallengeChange(first.id); setDraft(first.input); composerRef.current?.focus(); }}><strong>Return a greeting</strong><span><code>hello</code><b>→</b><code>hi</code></span></button><button type="button" onClick={onBrowseLevels}><strong>Browse all levels</strong><span>Six challenges <b>→</b></span></button></div></details>
     <div className="chat-transcript" ref={transcriptRef} role="log" aria-label="Conversation" aria-live="polite">
       {turns.length === 0 ? <div className="chat-empty"><span className="chat-empty-mark">N</span><strong>Start a conversation with your network</strong><p>Your message is encoded and run through the current model. The reply is decoded from its actual numerical outputs.</p></div> : turns.map(turn => <article className="chat-turn" key={turn.id}>
         <div className="chat-bubble chat-user"><span className="chat-sender">You</span><p>{turn.prompt}</p></div>
@@ -401,7 +402,7 @@ export function NetworkChat({ state, busy, execute }: NetworkChatProps) {
     </div>
     <form className="network-chat-composer" onSubmit={submit}>
       <label className="sr-only" htmlFor="network-chat-input">Message to NumerAI</label>
-      <textarea ref={composerRef} id="network-chat-input" aria-label="Message to NumerAI" rows={3} value={draft} disabled={inputLocked} onChange={event => { setDraft(event.target.value); if (activeChallenge && event.target.value !== activeChallenge.input) setActiveChallenge(null); }} onKeyDown={handleComposerKeyDown} placeholder="Message your network…" />
+      <textarea ref={composerRef} id="network-chat-input" aria-label="Message to NumerAI" rows={3} value={draft} disabled={inputLocked} onChange={event => { setDraft(event.target.value); if (activeChallenge && event.target.value !== activeChallenge.input) onActiveChallengeChange(null); }} onKeyDown={handleComposerKeyDown} placeholder="Message your network…" />
       <div className="network-chat-composer-footer"><span>Enter to send · Shift+Enter for a new line</span><button className="primary-button" type="submit" disabled={inputLocked || !draft.trim()}>Send</button></div>
     </form>
     <p className="codec-note">This is your numerical network, not an LLM. The chat displays its actual decoded output; it does not add language understanding or generate text on its own.</p>
